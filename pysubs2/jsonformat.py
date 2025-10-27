@@ -21,38 +21,59 @@ class JSONFormat(FormatBase):
 
     This is essentially SubStation Alpha as JSON.
     """
+
     @classmethod
     def guess_format(cls, text):
         """See :meth:`pysubs2.formats.FormatBase.guess_format()`"""
-        if text.startswith("{\"") and "\"info:\"" in text:
-            return "json"
+        try:
+            json.loads(text)
+            return True
+        except (json.JSONDecodeError, ValueError):
+            return False
 
     @classmethod
     def from_file(cls, subs, fp, format_, **kwargs):
         """See :meth:`pysubs2.formats.FormatBase.from_file()`"""
         data = json.load(fp)
-
-        subs.info.clear()
-        subs.info.update(data["info"])
-
+        
+        # Clear existing data
+        subs.events.clear()
         subs.styles.clear()
-        for name, fields in data["styles"].items():
-            subs.styles[name] = sty = SSAStyle()
-            for k, v in fields.items():
-                if "color" in k:
-                    setattr(sty, k, Color(**v))
-                else:
-                    setattr(sty, k, v)
-
-        subs.events = [SSAEvent(**fields) for fields in data["events"]]
+        
+        # Load styles
+        if "styles" in data:
+            for name, style_data in data["styles"].items():
+                # Convert color dictionaries back to Color objects
+                for color_field in ["primarycolor", "secondarycolor", "tertiarycolor", "outlinecolor", "backcolor"]:
+                    if color_field in style_data and isinstance(style_data[color_field], dict):
+                        style_data[color_field] = Color(**style_data[color_field])
+                
+                style = SSAStyle(**style_data)
+                subs.styles[name] = style
+        
+        # Load events
+        if "events" in data:
+            for event_data in data["events"]:
+                event = SSAEvent(**event_data)
+                subs.events.append(event)
+        
+        # Load other attributes
+        for attr in ["info", "aegisub_project"]:
+            if attr in data:
+                setattr(subs, attr, data[attr])
 
     @classmethod
     def to_file(cls, subs, fp, format_, **kwargs):
         """See :meth:`pysubs2.formats.FormatBase.to_file()`"""
         data = {
-            "info": dict(**subs.info),
-            "styles": {name: sty.as_dict() for name, sty in subs.styles.items()},
-            "events": [ev.as_dict() for ev in subs.events]
+            "styles": dict(subs.styles),
+            "events": list(subs.events)
         }
-
-        json.dump(data, fp, cls=EnhancedJSONEncoder)
+        
+        # Add other attributes if they exist
+        if hasattr(subs, "info"):
+            data["info"] = subs.info
+        if hasattr(subs, "aegisub_project"):
+            data["aegisub_project"] = subs.aegisub_project
+        
+        json.dump(data, fp, cls=EnhancedJSONEncoder, indent=2)
