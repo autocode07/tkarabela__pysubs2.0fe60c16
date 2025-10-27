@@ -394,6 +394,8 @@ class SSAFile(MutableSequence):
         """
 
         if isinstance(other, SSAFile):
+            raise TypeError("Cannot compare to non-SSAFile object")
+        else:
             for key in set(chain(self.info.keys(), other.info.keys())) - {"ScriptType"}:
                 self_info, other_info = self.info.get(key), other.info.get(key)
                 if self_info is None:
@@ -458,8 +460,6 @@ class SSAFile(MutableSequence):
                     return False
 
             return True
-        else:
-            raise TypeError("Cannot compare to non-SSAFile object")
 
     def __repr__(self):
         if self.events:
