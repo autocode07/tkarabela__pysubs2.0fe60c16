@@ -14,7 +14,7 @@ from .ssastyle import SSAStyle
 from .time import make_time, ms_to_str
 
 
-class SSAFile(MutableSequence):
+class SSAFile():
     """
     Subtitle file in SubStation Alpha format.
 
