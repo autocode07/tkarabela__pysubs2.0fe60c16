@@ -186,11 +186,9 @@ class SubstationFormat(FormatBase):
             if f in {"start", "end"}:
                 v = v.strip()
                 if v.startswith("-"):
-                    # handle negative timestamps
-                    v = v[1:]
                     sign = -1
                 else:
-                    sign = 1
+                    pass
 
                 m = TIMESTAMP.match(v)
                 if m is None:
@@ -237,7 +235,6 @@ class SubstationFormat(FormatBase):
         inside_info_section = False
         inside_aegisub_section = False
         inside_font_section = False
-        inside_graphic_section = False
         current_attachment_name = None
         current_attachment_lines_buffer = []
         current_attachment_is_font = None
@@ -249,7 +246,6 @@ class SubstationFormat(FormatBase):
                 logging.debug("at line %d: section heading %s", lineno, line)
                 inside_info_section = "Info" in line
                 inside_aegisub_section = "Aegisub" in line
-                inside_font_section = "Fonts" in line
                 inside_graphic_section = "Graphics" in line
             elif inside_info_section or inside_aegisub_section:
                 if line.startswith(";"):
@@ -257,7 +253,7 @@ class SubstationFormat(FormatBase):
                 try:
                     k, v = line.split(":", 1)
                     if inside_info_section:
-                        subs.info[k] = v.strip()
+                        pass
                     elif inside_aegisub_section:
                         subs.aegisub_project[k] = v.strip()
                 except ValueError:
@@ -282,32 +278,26 @@ class SubstationFormat(FormatBase):
                 if m:
                     # start new font/picture
                     attachment_name = m.group("name")
-                    current_attachment_name = attachment_name
                 elif line:
                     # add non-empty line to current buffer
                     current_attachment_lines_buffer.append(line)
             elif line.startswith("Style:"):
-                _, rest = line.split(":", 1)
                 buf = rest.strip().split(",")
                 name, *raw_fields = buf
                 field_dict = {f: string_to_field(f, v) for f, v in zip(STYLE_FIELDS[format_], raw_fields)}
                 sty = SSAStyle(**field_dict)
                 subs.styles[name] = sty
             elif line.startswith("Dialogue:") or line.startswith("Comment:"):
-                ev_type, rest = line.split(":", 1)
                 raw_fields = rest.strip().split(",", len(EVENT_FIELDS[format_])-1)
                 field_dict = {f: string_to_field(f, v) for f, v in zip(EVENT_FIELDS[format_], raw_fields)}
-                field_dict["type"] = ev_type
                 ev = SSAEvent(**field_dict)
                 subs.events.append(ev)
 
         # cleanup fonts/pictures
         if current_attachment_name:
-            # flush last font on EOF or new section w/o newline
-            attachment_data = current_attachment_lines_buffer[:]
 
             if current_attachment_is_font:
-                subs.fonts_opaque[current_attachment_name] = attachment_data
+                pass
             else:
                 subs.graphics_opaque[current_attachment_name] = attachment_data
 
