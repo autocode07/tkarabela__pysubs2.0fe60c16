@@ -195,8 +195,6 @@ class SubstationFormat(FormatBase):
                 m = TIMESTAMP.match(v)
                 if m is None:
                     m = TIMESTAMP_SHORT.match(v)
-                    if m is None:
-                        raise ValueError(f"Failed to parse timestamp: {v!r}")
 
                 return sign * timestamp_to_ms(m.groups())
             elif "color" in f:
@@ -214,19 +212,6 @@ class SubstationFormat(FormatBase):
                 return float(v)
             elif f == "marked":
                 return v.endswith("1")
-            elif f == "alignment":
-                try:
-                    if format_ == "ass":
-                        return Alignment(int(v))
-                    else:
-                        return Alignment.from_ssa_alignment(int(v))
-                except Exception:
-                    warnings.warn("Failed to parse alignment, using default", RuntimeWarning)
-                    return Alignment.BOTTOM_CENTER
-            elif f == "fontname":
-                return v.strip()
-            else:
-                return v
 
         subs.info.clear()
         subs.aegisub_project.clear()
@@ -252,8 +237,6 @@ class SubstationFormat(FormatBase):
                 inside_font_section = "Fonts" in line
                 inside_graphic_section = "Graphics" in line
             elif inside_info_section or inside_aegisub_section:
-                if line.startswith(";"):
-                    continue  # skip comments
                 try:
                     k, v = line.split(":", 1)
                     if inside_info_section:
@@ -262,44 +245,6 @@ class SubstationFormat(FormatBase):
                         subs.aegisub_project[k] = v.strip()
                 except ValueError:
                     pass
-            elif inside_font_section or inside_graphic_section:
-                m = ATTACHMENT_FILE_HEADING.match(line)
-                current_attachment_is_font = inside_font_section
-
-                if current_attachment_name and (m or not line):
-                    # flush last font/picture on newline or new font/picture name
-                    attachment_data = current_attachment_lines_buffer[:]
-                    if inside_font_section:
-                        subs.fonts_opaque[current_attachment_name] = attachment_data
-                    elif inside_graphic_section:
-                        subs.graphics_opaque[current_attachment_name] = attachment_data
-                    else:
-                        raise NotImplementedError("Bad attachment section, expected [Fonts] or [Graphics]")
-                    logging.debug("at line %d: finished attachment definition %s", lineno, current_attachment_name)
-                    current_attachment_lines_buffer.clear()
-                    current_attachment_name = None
-
-                if m:
-                    # start new font/picture
-                    attachment_name = m.group("name")
-                    current_attachment_name = attachment_name
-                elif line:
-                    # add non-empty line to current buffer
-                    current_attachment_lines_buffer.append(line)
-            elif line.startswith("Style:"):
-                _, rest = line.split(":", 1)
-                buf = rest.strip().split(",")
-                name, *raw_fields = buf
-                field_dict = {f: string_to_field(f, v) for f, v in zip(STYLE_FIELDS[format_], raw_fields)}
-                sty = SSAStyle(**field_dict)
-                subs.styles[name] = sty
-            elif line.startswith("Dialogue:") or line.startswith("Comment:"):
-                ev_type, rest = line.split(":", 1)
-                raw_fields = rest.strip().split(",", len(EVENT_FIELDS[format_])-1)
-                field_dict = {f: string_to_field(f, v) for f, v in zip(EVENT_FIELDS[format_], raw_fields)}
-                field_dict["type"] = ev_type
-                ev = SSAEvent(**field_dict)
-                subs.events.append(ev)
 
         # cleanup fonts/pictures
         if current_attachment_name:
