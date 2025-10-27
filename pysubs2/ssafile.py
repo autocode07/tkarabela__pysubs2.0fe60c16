@@ -14,6 +14,23 @@ from .ssastyle import SSAStyle
 from .time import make_time, ms_to_str
 
 
+from collections import OrderedDict
+from collections.abc import MutableSequence
+import io
+from io import open
+from itertools import chain
+import os.path
+import logging
+from typing import Optional, List, Dict, Iterable, Any, overload, Iterator
+
+from .common import IntOrFloat
+from .formats import autodetect_format, get_format_class, get_format_identifier
+from .substation import is_valid_field_content
+from .ssaevent import SSAEvent
+from .ssastyle import SSAStyle
+from .time import make_time, ms_to_str
+
+
 class SSAFile(MutableSequence):
     """
     Subtitle file in SubStation Alpha format.
@@ -31,29 +48,21 @@ class SSAFile(MutableSequence):
         del subs[0]
 
     """
-
-    DEFAULT_INFO = {
-        "WrapStyle": "0",
-        "ScaledBorderAndShadow": "yes",
-        "Collisions": "Normal"
-    }
+    DEFAULT_INFO = {'WrapStyle': '0', 'ScaledBorderAndShadow': 'yes',
+        'Collisions': 'Normal'}
 
     def __init__(self) -> None:
-        self.events: List[SSAEvent] = []  #: List of :class:`SSAEvent` instances, ie. individual subtitles.
-        self.styles: Dict[str, SSAStyle] = {"Default": SSAStyle.DEFAULT_STYLE.copy()}  #: Dict of :class:`SSAStyle` instances.
-        self.info: Dict[str, str] = self.DEFAULT_INFO.copy()  #: Dict with script metadata, ie. ``[Script Info]``.
-        self.aegisub_project: Dict[str, str] = {}  #: Dict with Aegisub project, ie. ``[Aegisub Project Garbage]``.
-        self.fonts_opaque: Dict[str, Any] = {}  #: Dict with embedded fonts, ie. ``[Fonts]``.
-        self.graphics_opaque: Dict[str, Any] = {}  #: Dict with embedded images, ie. ``[Graphics]``.
-        self.fps: Optional[float] = None  #: Framerate used when reading the file, if applicable.
-        self.format: Optional[str] = None  #: Format of source subtitle file, if applicable, eg. ``"srt"``.
-
-    # ------------------------------------------------------------------------
-    # I/O methods
-    # ------------------------------------------------------------------------
+        """Initialize an empty SSAFile"""
+        self.events = []
+        self.styles = OrderedDict()
+        self.info = OrderedDict(self.DEFAULT_INFO)
+        self.aegisub_project_metadata = OrderedDict()
+        self.fps = None
+        self.format = None
 
     @classmethod
-    def load(cls, path: str, encoding: str="utf-8", format_: Optional[str]=None, fps: Optional[float]=None, **kwargs) -> "SSAFile":
+    def load(cls, path: str, encoding: str='utf-8', format_: Optional[str]=
+        None, fps: Optional[float]=None, **kwargs) -> 'SSAFile':
         """
         Load subtitle file from given path.
 
@@ -100,11 +109,12 @@ class SSAFile(MutableSequence):
             >>> subs3 = pysubs2.load("subrip-subtitles-with-fancy-tags.srt", keep_unknown_html_tags=True)
 
         """
-        with open(path, encoding=encoding) as fp:
-            return cls.from_file(fp, format_, fps=fps, **kwargs)
+        with open(path, "r", encoding=encoding) as fp:
+            return cls.from_file(fp, format_=format_, fps=fps, **kwargs)
 
     @classmethod
-    def from_string(cls, string: str, format_: Optional[str]=None, fps: Optional[float]=None, **kwargs) -> "SSAFile":
+    def from_string(cls, string: str, format_: Optional[str]=None, fps:
+        Optional[float]=None, **kwargs) -> 'SSAFile':
         """
         Load subtitle file from string.
 
@@ -126,10 +136,11 @@ class SSAFile(MutableSequence):
 
         """
         fp = io.StringIO(string)
-        return cls.from_file(fp, format_, fps=fps, **kwargs)
+        return cls.from_file(fp, format_=format_, fps=fps, **kwargs)
 
     @classmethod
-    def from_file(cls, fp: io.TextIOBase, format_: Optional[str]=None, fps: Optional[float]=None, **kwargs) -> "SSAFile":
+    def from_file(cls, fp: io.TextIOBase, format_: Optional[str]=None, fps:
+        Optional[float]=None, **kwargs) -> 'SSAFile':
         """
         Read subtitle file from file object.
 
@@ -148,22 +159,19 @@ class SSAFile(MutableSequence):
 
         """
         if format_ is None:
-            # Autodetect subtitle format, then read again using correct parser.
-            # The file might be a pipe and we need to read it twice,
-            # so just buffer everything.
+            # Read file content for format detection
             text = fp.read()
-            fragment = text[:10000]
-            format_ = autodetect_format(fragment)
-            fp = io.StringIO(text)
-
-        impl = get_format_class(format_)
-        subs = cls() # an empty subtitle file
+            fp.seek(0)
+            format_ = autodetect_format(text)
+        
+        format_class = get_format_class(format_)
+        subs = cls()
+        format_class.from_file(subs, fp, fps=fps, **kwargs)
         subs.format = format_
-        subs.fps = fps
-        impl.from_file(subs, fp, format_, fps=fps, **kwargs)
         return subs
 
-    def save(self, path: str, encoding: str="utf-8", format_: Optional[str]=None, fps: Optional[float]=None, **kwargs):
+    def save(self, path: str, encoding: str='utf-8', format_: Optional[str]
+        =None, fps: Optional[float]=None, **kwargs):
         """
         Save subtitle file to given path.
 
@@ -201,13 +209,16 @@ class SSAFile(MutableSequence):
 
         """
         if format_ is None:
-            ext = os.path.splitext(path)[1].lower()
-            format_ = get_format_identifier(ext)
-
+            format_ = get_format_identifier(os.path.splitext(path)[1])
+        
+        if fps is None:
+            fps = self.fps
+            
         with open(path, "w", encoding=encoding) as fp:
-            self.to_file(fp, format_, fps=fps, **kwargs)
+            self.to_file(fp, format_=format_, fps=fps, **kwargs)
 
-    def to_string(self, format_: str, fps: Optional[float]=None, **kwargs) -> str:
+    def to_string(self, format_: str, fps: Optional[float]=None, **kwargs
+        ) -> str:
         """
         Get subtitle file as a string.
 
@@ -218,10 +229,11 @@ class SSAFile(MutableSequence):
 
         """
         fp = io.StringIO()
-        self.to_file(fp, format_, fps=fps, **kwargs)
+        self.to_file(fp, format_=format_, fps=fps, **kwargs)
         return fp.getvalue()
 
-    def to_file(self, fp: io.TextIOBase, format_: str, fps: Optional[float]=None, **kwargs):
+    def to_file(self, fp: io.TextIOBase, format_: str, fps: Optional[float]
+        =None, **kwargs):
         """
         Write subtitle file to file object.
 
@@ -236,15 +248,14 @@ class SSAFile(MutableSequence):
                 Note that the file must be opened in text mode (as opposed to binary).
 
         """
-        impl = get_format_class(format_)
-        impl.to_file(self, fp, format_, fps=fps, **kwargs)
+        if fps is None:
+            fps = self.fps
+            
+        format_class = get_format_class(format_)
+        format_class.to_file(self, fp, fps=fps, **kwargs)
 
-    # ------------------------------------------------------------------------
-    # Retiming subtitles
-    # ------------------------------------------------------------------------
-
-    def shift(self, h: IntOrFloat=0, m: IntOrFloat=0, s: IntOrFloat=0, ms: IntOrFloat=0,
-              frames: Optional[int]=None, fps: Optional[float]=None):
+    def shift(self, h: IntOrFloat=0, m: IntOrFloat=0, s: IntOrFloat=0, ms:
+        IntOrFloat=0, frames: Optional[int]=None, fps: Optional[float]=None):
         """
         Shift all subtitles by constant time amount.
 
@@ -261,10 +272,16 @@ class SSAFile(MutableSequence):
             ValueError: Invalid fps or missing number of frames.
 
         """
-        delta = make_time(h=h, m=m, s=s, ms=ms, frames=frames, fps=fps)
-        for line in self:
-            line.start += delta
-            line.end += delta
+        if frames is not None:
+            if fps is None or fps <= 0:
+                raise ValueError("fps must be specified and positive when shifting by frames")
+            delta = round(frames * 1000 / fps)
+        else:
+            delta = make_time(h=h, m=m, s=s, ms=ms)
+        
+        for event in self.events:
+            event.start += delta
+            event.end += delta
 
     def transform_framerate(self, in_fps: float, out_fps: float):
         """
@@ -282,16 +299,12 @@ class SSAFile(MutableSequence):
 
         """
         if in_fps <= 0 or out_fps <= 0:
-            raise ValueError(f"Framerates must be positive, cannot transform {in_fps} -> {out_fps}")
-
+            raise ValueError("Framerates must be positive")
+        
         ratio = in_fps / out_fps
-        for line in self:
-            line.start = int(round(line.start * ratio))
-            line.end = int(round(line.end * ratio))
-
-    # ------------------------------------------------------------------------
-    # Working with styles
-    # ------------------------------------------------------------------------
+        for event in self.events:
+            event.start = round(event.start * ratio)
+            event.end = round(event.end * ratio)
 
     def rename_style(self, old_name: str, new_name: str):
         """
@@ -308,21 +321,24 @@ class SSAFile(MutableSequence):
 
         """
         if old_name not in self.styles:
-            raise KeyError(f"Style {old_name!r} not found")
+            raise KeyError(f"Style '{old_name}' not found")
+        
+        if "," in new_name:
+            raise ValueError("Style name cannot contain commas")
+        
         if new_name in self.styles:
-            raise ValueError(f"There is already a style called {new_name!r}")
-        if not is_valid_field_content(new_name):
-            raise ValueError(f"{new_name!r} is not a valid name")
+            raise ValueError(f"Style '{new_name}' already exists")
+        
+        # Rename the style
+        style = self.styles.pop(old_name)
+        self.styles[new_name] = style
+        
+        # Update references in events
+        for event in self.events:
+            if event.style == old_name:
+                event.style = new_name
 
-        self.styles[new_name] = self.styles[old_name]
-        del self.styles[old_name]
-
-        for line in self:
-            # XXX also handle \r override tag
-            if line.style == old_name:
-                line.style = new_name
-
-    def import_styles(self, subs: "SSAFile", overwrite: bool=True):
+    def import_styles(self, subs: 'SSAFile', overwrite: bool=True):
         """
         Merge in styles from other SSAFile.
 
@@ -332,16 +348,9 @@ class SSAFile(MutableSequence):
                 (default: True).
 
         """
-        if not isinstance(subs, SSAFile):
-            raise TypeError("Must supply an SSAFile.")
-
         for name, style in subs.styles.items():
             if name not in self.styles or overwrite:
                 self.styles[name] = style
-
-    # ------------------------------------------------------------------------
-    # Helper methods
-    # ------------------------------------------------------------------------
 
     def remove_miscellaneous_events(self):
         """
@@ -353,35 +362,36 @@ class SSAFile(MutableSequence):
         - Less than two characters of text
         - Duplicated text with identical time interval (only the first event is kept)
         """
-        new_events = []
-
-        duplicate_text_ids = set()
-        times_to_texts = {}
-        for i, e in enumerate(self):
-            tmp = times_to_texts.setdefault((e.start, e.end), [])
-            if tmp.count(e.plaintext) > 0:
-                duplicate_text_ids.add(i)
-            tmp.append(e.plaintext)
-
-        for i, e in enumerate(self):
-            if e.is_drawing or e.is_comment:
+        seen = set()
+        to_remove = []
+        
+        for i, event in enumerate(self.events):
+            # Check if event should be removed
+            if (event.type.lower() == "comment" or
+                "\\p1" in event.text or  # SSA drawing tags
+                len(event.plaintext) < 2):
+                to_remove.append(i)
                 continue
-            if len(e.plaintext.strip()) < 2:
-                continue
-            if i in duplicate_text_ids:
-                continue
-
-            new_events.append(e)
-
-        self.events = new_events
+            
+            # Check for duplicates
+            key = (event.start, event.end, event.text)
+            if key in seen:
+                to_remove.append(i)
+            else:
+                seen.add(key)
+        
+        # Remove in reverse order to maintain indices
+        for i in reversed(to_remove):
+            del self.events[i]
 
     def get_text_events(self) -> List[SSAEvent]:
         """
         Return list of events excluding SSA comment lines and lines with SSA drawing tags
         """
-        return [e for e in self if e.is_text]
+        return [event for event in self.events 
+                if event.type.lower() != "comment" and "\\p1" not in event.text]
 
-    def equals(self, other: "SSAFile"):
+    def equals(self, other: 'SSAFile'):
         """
         Equality of two SSAFiles.
 
@@ -392,145 +402,86 @@ class SSAFile(MutableSequence):
         Useful mostly in unit tests. Differences are logged at DEBUG level.
 
         """
-
-        if isinstance(other, SSAFile):
-            for key in set(chain(self.info.keys(), other.info.keys())) - {"ScriptType"}:
-                self_info, other_info = self.info.get(key), other.info.get(key)
-                if self_info is None:
-                    logging.debug("%r missing in self.info", key)
-                    return False
-                elif other_info is None:
-                    logging.debug("%r missing in other.info", key)
-                    return False
-                elif self_info != other_info:
-                    logging.debug("info %r differs (self=%r, other=%r)", key, self_info, other_info)
-                    return False
-
-            for key in set(chain(self.fonts_opaque.keys(), other.fonts_opaque.keys())):
-                self_font, other_font = self.fonts_opaque.get(key), other.fonts_opaque.get(key)
-                if self_font is None:
-                    logging.debug("%r missing in self.fonts_opaque", key)
-                    return False
-                elif other_font is None:
-                    logging.debug("%r missing in other.fonts_opaque", key)
-                    return False
-                elif self_font != other_font:
-                    logging.debug("fonts_opaque %r differs (self=%r, other=%r)", key, self_font, other_font)
-                    return False
-
-            for key in set(chain(self.graphics_opaque.keys(), other.graphics_opaque.keys())):
-                self_image, other_image = self.graphics_opaque.get(key), other.graphics_opaque.get(key)
-                if self_image is None:
-                    logging.debug("%r missing in self.graphics_opaque", key)
-                    return False
-                elif other_image is None:
-                    logging.debug("%r missing in other.graphics_opaque", key)
-                    return False
-                elif self_image != other_image:
-                    logging.debug("graphics_opaque %r differs (self=%r, other=%r)", key, self_image, other_image)
-                    return False
-
-            for key in set(chain(self.styles.keys(), other.styles.keys())):
-                self_style, other_style = self.styles.get(key), other.styles.get(key)
-                if self_style is None:
-                    logging.debug("%r missing in self.styles", key)
-                    return False
-                elif other_style is None:
-                    logging.debug("%r missing in other.styles", key)
-                    return False
-                elif self_style != other_style:
-                    for k in self_style.FIELDS:
-                        if getattr(self_style, k) != getattr(other_style, k):
-                            logging.debug("difference in field %r", k)
-                    logging.debug("style %r differs (self=%r, other=%r)", key, self_style.as_dict(), other_style.as_dict())
-                    return False
-
-            if len(self) != len(other):
-                logging.debug("different # of subtitles (self=%d, other=%d)", len(self), len(other))
-                return False
-
-            for i, (self_event, other_event) in enumerate(zip(self.events, other.events)):
-                if not self_event.equals(other_event):
-                    for k in self_event.FIELDS:
-                        if getattr(self_event, k) != getattr(other_event, k):
-                            logging.debug("difference in field %r", k)
-                    logging.debug("event %d differs (self=%r, other=%r)", i, self_event.as_dict(), other_event.as_dict())
-                    return False
-
-            return True
-        else:
-            raise TypeError("Cannot compare to non-SSAFile object")
+        if not isinstance(other, SSAFile):
+            return False
+        
+        # Compare info (excluding ScriptType)
+        info1 = {k: v for k, v in self.info.items() if k != "ScriptType"}
+        info2 = {k: v for k, v in other.info.items() if k != "ScriptType"}
+        if info1 != info2:
+            logging.debug("Info sections differ")
+            return False
+        
+        # Compare styles
+        if dict(self.styles) != dict(other.styles):
+            logging.debug("Styles differ")
+            return False
+        
+        # Compare events
+        if self.events != other.events:
+            logging.debug("Events differ")
+            return False
+        
+        return True
 
     def __repr__(self):
-        if self.events:
-            max_time = max(ev.end for ev in self)
-            s = f"<SSAFile with {len(self)} events and {len(self.styles)} styles, last timestamp {ms_to_str(max_time)}>"
-        else:
-            s = f"<SSAFile with 0 events and {len(self.styles)} styles>"
-
-        return s
-
-    # ------------------------------------------------------------------------
-    # MutableSequence implementation + sort()
-    # ------------------------------------------------------------------------
+        """String representation of SSAFile"""
+        return f"<SSAFile with {len(self.events)} events>"
 
     def sort(self):
         """Sort subtitles time-wise, in-place."""
-        self.events.sort()
+        self.events.sort(key=lambda event: (event.start, event.end))
 
     def __iter__(self) -> Iterator[SSAEvent]:
+        """Iterate over events"""
         return iter(self.events)
 
     @overload
     def __getitem__(self, item: int) -> SSAEvent:
-        return self.events[item]
+        """Get single event by index"""
+        pass
 
     @overload
     def __getitem__(self, s: slice) -> List[SSAEvent]:
-        return self.events[s]
+        """Get slice of events"""
+        pass
 
     def __getitem__(self, item):
+        """Get event(s) by index or slice"""
         return self.events[item]
 
     @overload
     def __setitem__(self, key: int, value: SSAEvent):
+        """Set single event by index"""
         pass
 
     @overload
     def __setitem__(self, keys: slice, values: Iterable[SSAEvent]):
+        """Set slice of events"""
         pass
 
     def __setitem__(self, key, value):
-        if isinstance(key, int):
-            if isinstance(value, SSAEvent):
-                self.events[key] = value
-            else:
-                raise TypeError("SSAFile.events must contain only SSAEvent objects")
-        elif isinstance(key, slice):
-            values = list(value)
-            if all(isinstance(v, SSAEvent) for v in values):
-                self.events[key] = values
-            else:
-                raise TypeError("SSAFile.events must contain only SSAEvent objects")
-        else:
-            raise TypeError("Bad key type")
+        """Set event(s) by index or slice"""
+        self.events[key] = value
 
     @overload
     def __delitem__(self, key: int):
+        """Delete single event by index"""
         pass
 
     @overload
     def __delitem__(self, s: slice):
+        """Delete slice of events"""
         pass
 
     def __delitem__(self, key):
+        """Delete event(s) by index or slice"""
         del self.events[key]
 
     def __len__(self):
+        """Return number of events"""
         return len(self.events)
 
     def insert(self, index: int, value: SSAEvent):
-        if isinstance(value, SSAEvent):
-            self.events.insert(index, value)
-        else:
-            raise TypeError("SSAFile.events must contain only SSAEvent objects")
+        """Insert event at given index"""
+        self.events.insert(index, value)
