@@ -67,10 +67,6 @@ def get_file_extension(format_: str) -> str:
 def autodetect_format(content: str) -> str:
     """Return format identifier for given fragment or raise FormatAutodetectionError."""
     formats = set()
-    for impl in FORMAT_IDENTIFIER_TO_FORMAT_CLASS.values():
-        guess = impl.guess_format(content)
-        if guess is not None:
-            formats.add(guess)
 
     if len(formats) == 1:
         return formats.pop()
